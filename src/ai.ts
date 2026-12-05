@@ -3,7 +3,7 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod'
 import { z } from 'zod'
-import type { Action, Player, State, Team } from './game'
+import type { Action, AiNote, Player, State, Team } from './game'
 import { getApiKey } from './apikey'
 
 const MODEL = 'claude-opus-5-5'
@@ -28,10 +28,12 @@ const GuideMove = z.object({
   targets: z.array(z.string()).describe('The cards of your guild this clue is meant to point to'),
   clue: z.string().describe('The single clue word'),
   count: z.number().int().describe('How many cards the clue points to, 1-9'),
+  reason: z.string().describe('One or two sentences explaining this choice to the other players, written in the language of the table words'),
 })
 const ScoutMove = z.object({
   action: z.enum(['pick', 'pass']),
   word: z.string().describe('The card to pick, copied exactly from the table; empty when passing'),
+  reason: z.string().describe('One or two sentences explaining this choice to the other players, written in the language of the table words'),
 })
 
 const guild = (t: Team) => (t === 'A' ? 'Amber' : 'Teal')
@@ -96,10 +98,18 @@ async function ask<T extends z.ZodType>(apiKey: string, schema: T, prompt: strin
       fallbacks: 'default',
       max_tokens: 16000,
       system: RULES,
+      // Ask for a readable summary of the thinking so it can be shown in the game log.
+      thinking: { type: 'adaptive', display: 'summarized' },
       output_config: { effort, format: zodOutputFormat(schema) },
       messages: [{ role: 'user', content: prompt }],
     })
-    return res.stop_reason === 'refusal' ? null : (res.parsed_output as z.infer<T> | null)
+    const out = res.stop_reason === 'refusal' ? null : (res.parsed_output as z.infer<T> | null)
+    if (!out) return null
+    const thinking = res.content
+      .map((b) => (b.type === 'thinking' ? b.thinking : ''))
+      .filter(Boolean)
+      .join('\n\n')
+    return { out, thinking: thinking || undefined }
   } catch (e) {
     if (e instanceof Anthropic.AuthenticationError || e instanceof Anthropic.PermissionDeniedError)
       throw new AiFailure('ai-key-bad')
@@ -116,36 +126,39 @@ export async function decide(
   view: State,
   me: Player,
   tryAction: (a: Action) => string | null,
-): Promise<Action> {
+): Promise<{ action: Action; note?: AiNote }> {
   const apiKey = getApiKey()
   if (!apiKey) throw new AiFailure('ai-key')
   let feedback = ''
 
   if (me.role === 'guide') {
     for (let attempt = 0; attempt < 3; attempt++) {
-      const m = await ask(apiKey, GuideMove, guidePrompt(view, me, feedback), 'medium')
-      if (m) {
+      const r = await ask(apiKey, GuideMove, guidePrompt(view, me, feedback), 'medium')
+      if (r) {
+        const m = r.out
         const a: Action = { type: 'clue', word: m.clue.trim(), count: Math.min(9, Math.max(1, Math.round(m.count))) }
         const err = tryAction(a)
-        if (!err) return a
+        if (!err) return { action: a, note: { reason: m.reason, targets: m.targets, thinking: r.thinking } }
         feedback = `\n\nYour previous clue "${m.clue}" was rejected (${err}). Remember the clue rules and give a different one.`
       }
     }
     // Last resort so the game cannot get stuck: a harmless placeholder clue.
-    return { type: 'clue', word: view.lang === 'ko' ? '글쎄' : 'hmm', count: 1 }
+    return { action: { type: 'clue', word: view.lang === 'ko' ? '글쎄' : 'hmm', count: 1 } }
   }
 
   const mustPick = view.guessesLeft === view.clue!.count + 1
   for (let attempt = 0; attempt < 2; attempt++) {
-    const m = await ask(apiKey, ScoutMove, scoutPrompt(view, me, mustPick, feedback), 'low')
-    if (m) {
-      if (m.action === 'pass' && !mustPick) return { type: 'pass' }
+    const r = await ask(apiKey, ScoutMove, scoutPrompt(view, me, mustPick, feedback), 'low')
+    if (r) {
+      const m = r.out
+      const note: AiNote = { reason: m.reason, thinking: r.thinking }
+      if (m.action === 'pass' && !mustPick) return { action: { type: 'pass' }, note }
       const index = view.words.findIndex((w, i) => !view.revealed[i] && w.toLowerCase() === m.word.trim().toLowerCase())
-      if (index >= 0) return { type: 'guess', index }
+      if (index >= 0) return { action: { type: 'guess', index }, note }
       feedback = `\n\n"${m.word}" is not a card on the table. Copy a word exactly from the list.`
     }
   }
-  if (!mustPick) return { type: 'pass' }
+  if (!mustPick) return { action: { type: 'pass' } }
   const open = view.words.map((_, i) => i).filter((i) => !view.revealed[i])
-  return { type: 'guess', index: open[Math.floor(Math.random() * open.length)] }
+  return { action: { type: 'guess', index: open[Math.floor(Math.random() * open.length)] } }
 }

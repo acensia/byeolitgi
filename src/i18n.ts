@@ -50,6 +50,9 @@ const ko = {
   aiKeyNeeded: 'AI 플레이어를 쓰려면 API 키를 입력하세요.',
   aiScoutNote: 'AI 관측자는 같은 길드에 사람 관측자가 없을 때만 직접 고릅니다.',
   aiRetry: '다시 시도',
+  aiTargets: '노린 별',
+  aiThinking: '생각 과정 (요약)',
+  aiGuideHidden: 'AI 길잡이의 생각은 정답이 드러나기 때문에 게임이 끝난 뒤에 공개됩니다.',
   ai: {
     'ai-key': 'AI 플레이어가 멈췄습니다: API 키가 없습니다.',
     'ai-key-bad': 'AI 플레이어가 멈췄습니다: API 키가 올바르지 않거나 권한이 없습니다.',
@@ -135,6 +138,9 @@ const en: typeof ko = {
   aiKeyNeeded: 'Enter an API key to use AI players.',
   aiScoutNote: 'An AI scout only picks when its guild has no human scout.',
   aiRetry: 'Retry',
+  aiTargets: 'Aimed at',
+  aiThinking: 'Thinking (summary)',
+  aiGuideHidden: 'An AI guide’s reasoning would give the answers away, so it is shown after the game ends.',
   ai: {
     'ai-key': 'The AI player is stuck: no API key.',
     'ai-key-bad': 'The AI player is stuck: the API key is invalid or lacks permission.',

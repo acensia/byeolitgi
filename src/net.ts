@@ -106,7 +106,7 @@ export function hostRoom(code: string, name: string, cb: Callbacks): Room {
       const snapshot = state
       // Loaded on demand: the Anthropic SDK is large and only hosts with AI players need it.
       const { decide } = await import('./ai')
-      const action = await decide(viewFor(snapshot, bot.id), bot, (a) => {
+      const { action, note } = await decide(viewFor(snapshot, bot.id), bot, (a) => {
         const r = apply(snapshot, bot.id, a)
         return typeof r === 'string' ? r : null
       })
@@ -116,7 +116,8 @@ export function hostRoom(code: string, name: string, cb: Callbacks): Room {
       const r = apply(state, bot.id, action)
       if (typeof r === 'string') throw new Error(r)
       cb.onAi?.(null)
-      commit(r)
+      // Attach the AI's own account of the move to the log entry it just produced.
+      commit(note ? { ...r, log: r.log.map((l, i) => (i === r.log.length - 1 ? { ...l, ai: note } : l)) } : r)
     } catch (e) {
       aiBusy = false
       if (closed || stamp(state) !== at) return void driveBots()

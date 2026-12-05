@@ -100,6 +100,12 @@ describe('game', () => {
     expect(g.team).toBe(s.turn)
     s = ok(apply(s, g.id, { type: 'clue', word: 'zzz', count: 1 }))
     expect(botToMove(s)!.role).toBe('scout')
+    // a guide's AI note is hidden from every seat until the game is over; a scout's is not
+    const noted: State = { ...s, log: s.log.map((l) => ({ ...l, ai: { reason: 'secret', targets: ['x'] } })) }
+    for (const p of noted.players) expect(viewFor(noted, p.id).log[0].ai).toBeUndefined()
+    expect(viewFor({ ...noted, phase: 'over' }, 'h').log[0].ai?.reason).toBe('secret')
+    const picked: State = { ...noted, log: [...noted.log, { team: s.turn, type: 'guess', name: 'b', word: 'w', kind: 'N', ai: { reason: 'open' } }] }
+    expect(viewFor(picked, 'h').log[1].ai?.reason).toBe('open')
     // a human scout on the same guild takes over the picking
     s = { ...s, players: s.players.map((p) => (p.id === 'h' ? { ...p, team: s.turn } : p)) }
     expect(botToMove(s)).toBeNull()

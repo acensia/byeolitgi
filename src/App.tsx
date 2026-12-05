@@ -459,6 +459,7 @@ function Game({ s, me, t, send }: ViewProps) {
       {s.log.length > 0 && (
         <section className="log">
           <h3>{t.log}</h3>
+          {!over && s.players.some((p) => p.bot && p.role === 'guide') && <p className="hint small">{t.aiGuideHidden}</p>}
           <ul>
             {s.log
               .slice()
@@ -476,6 +477,22 @@ function Game({ s, me, t, send }: ViewProps) {
                     </span>
                   ) : (
                     t.passed
+                  )}
+                  {l.ai && (
+                    <div className="ainote">
+                      {l.ai.targets && l.ai.targets.length > 0 && (
+                        <div>
+                          {t.aiTargets}: {l.ai.targets.join(', ')}
+                        </div>
+                      )}
+                      <div>{l.ai.reason}</div>
+                      {l.ai.thinking && (
+                        <details>
+                          <summary>{t.aiThinking}</summary>
+                          <p>{l.ai.thinking}</p>
+                        </details>
+                      )}
+                    </div>
                   )}
                 </li>
               ))}

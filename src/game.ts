@@ -26,6 +26,16 @@ export interface LogEntry {
   word?: string
   count?: number
   kind?: Kind
+  /** An AI player's own account of the move. A guide's note stays hidden until the game is over. */
+  ai?: AiNote
+}
+
+export interface AiNote {
+  reason: string
+  /** Cards the guide was aiming at. */
+  targets?: string[]
+  /** Summary of the model's thinking, when it thought before answering. */
+  thinking?: string
 }
 
 export interface State {
@@ -226,5 +236,7 @@ export function viewFor(s: State, pid: string): State {
   const me = s.players.find((p) => p.id === pid)
   const full = s.phase === 'over' || (me?.role === 'guide' && me.team !== null)
   const v: State = { ...s, left: { A: remaining(s, 'A'), B: remaining(s, 'B') } }
+  // A guide's reasoning names its targets and the cards to avoid, so nobody sees it mid-game.
+  if (s.phase !== 'over') v.log = s.log.map((l) => (l.type === 'clue' && l.ai ? { ...l, ai: undefined } : l))
   return full ? v : { ...v, key: s.key.map((k, i) => (s.revealed[i] ? k : null)) }
 }
