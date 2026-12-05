@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { startBlocker, type Action, type Kind, type State, type Team } from './game'
 import { claimHost, hostRoom, isHostOf, joinRoom, newCode, type Room, type Status } from './net'
 import { STR, type UiLang } from './i18n'
+import { getApiKey, setApiKey } from './apikey'
 
 type T = (typeof STR)['ko']
 const readCode = () => location.hash.replace(/^#/, '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4)
@@ -126,6 +127,7 @@ function RoomView({ code, name, t, onLeave }: { code: string; name: string; t: T
   const [status, setStatus] = useState<Status>('connecting')
   const [error, setError] = useState('')
   const [copied, setCopied] = useState(false)
+  const [aiProblem, setAiProblem] = useState<string | null>(null)
   const room = useRef<Room | null>(null)
 
   useEffect(() => {
@@ -136,6 +138,7 @@ function RoomView({ code, name, t, onLeave }: { code: string; name: string; t: T
         setMe(id)
       },
       onStatus: setStatus,
+      onAi: setAiProblem,
       onError: (c: string) => {
         setError(c)
         clearTimeout(errTimer)
@@ -172,6 +175,13 @@ function RoomView({ code, name, t, onLeave }: { code: string; name: string; t: T
       </div>
       {t.status[status] && <div className="notice">{t.status[status]}</div>}
       {error && <div className="notice err">{t.err[error] || error}</div>}
+      {aiProblem && (
+        <div className="notice err">
+          {t.ai[aiProblem] || aiProblem}
+          <ApiKeyField t={t} />
+          <button onClick={() => room.current?.retryAi?.()}>{t.aiRetry}</button>
+        </div>
+      )}
       {state &&
         (state.phase === 'lobby' ? (
           <Lobby s={state} me={me} t={t} send={send} />
@@ -194,6 +204,19 @@ function Lobby({ s, me, t, send }: ViewProps) {
   const self = s.players.find((p) => p.id === me)
   const blocker = startBlocker(s)
   const idle = s.players.filter((p) => !p.team)
+  const hasBot = s.players.some((p) => p.bot)
+  const [hasKey, setHasKey] = useState(() => !!getApiKey())
+  const host = !!self?.host
+  const person = (p: State['players'][number]) => (
+    <span key={p.id}>
+      <Person p={p} me={me} t={t} />
+      {host && p.bot && (
+        <button className="ghost x" title={t.removeAi} aria-label={t.removeAi} onClick={() => send({ type: 'removeBot', seat: s.players.indexOf(p) })}>
+          ×
+        </button>
+      )}
+    </span>
+  )
   return (
     <>
       <div className="teams">
@@ -205,19 +228,23 @@ function Lobby({ s, me, t, send }: ViewProps) {
               <h2>{teamName(t, team)}</h2>
               <h3>{t.guide}</h3>
               {guide ? (
-                <Person p={guide} me={me} t={t} />
+                person(guide)
               ) : (
-                <button onClick={() => send({ type: 'seat', team, role: 'guide' })}>{t.beGuide}</button>
+                <div className="row">
+                  <button onClick={() => send({ type: 'seat', team, role: 'guide' })}>{t.beGuide}</button>
+                  {host && <button onClick={() => send({ type: 'addBot', team, role: 'guide' })}>{t.addAi}</button>}
+                </div>
               )}
               <h3>{t.scout}</h3>
               {members
                 .filter((p) => p.role === 'scout')
-                .map((p) => (
-                  <Person key={p.id} p={p} me={me} t={t} />
-                ))}
-              {!(self?.team === team && self.role === 'scout') && (
-                <button onClick={() => send({ type: 'seat', team, role: 'scout' })}>{t.beScout}</button>
-              )}
+                .map(person)}
+              <div className="row">
+                {!(self?.team === team && self.role === 'scout') && (
+                  <button onClick={() => send({ type: 'seat', team, role: 'scout' })}>{t.beScout}</button>
+                )}
+                {host && <button onClick={() => send({ type: 'addBot', team, role: 'scout' })}>{t.addAi}</button>}
+              </div>
             </section>
           )
         })}
@@ -237,10 +264,21 @@ function Lobby({ s, me, t, send }: ViewProps) {
                 <option value="en">English</option>
               </select>
             </label>
-            <button className="primary" disabled={!!blocker} onClick={() => send({ type: 'start' })}>
+            {hasBot && (
+              <>
+                <ApiKeyField t={t} onChange={setHasKey} />
+                <p className="hint small">{t.aiKeyNote}</p>
+                <p className="hint small">{t.aiScoutNote}</p>
+              </>
+            )}
+            <button className="primary" disabled={!!blocker || (hasBot && !hasKey)} onClick={() => send({ type: 'start' })}>
               {t.start}
             </button>
-            {blocker && <p className="hint">{blocker === 'guide' ? t.needGuide : t.needScout}</p>}
+            {blocker ? (
+              <p className="hint">{blocker === 'guide' ? t.needGuide : t.needScout}</p>
+            ) : (
+              hasBot && !hasKey && <p className="hint">{t.aiKeyNeeded}</p>
+            )}
           </>
         ) : (
           <p className="hint">{t.waitHost}</p>
@@ -248,6 +286,26 @@ function Lobby({ s, me, t, send }: ViewProps) {
       </div>
       <Rules t={t} />
     </>
+  )
+}
+
+function ApiKeyField({ t, onChange }: { t: T; onChange?: (has: boolean) => void }) {
+  const [key, setKey] = useState(getApiKey)
+  return (
+    <label>
+      {t.aiKey}
+      <input
+        type="password"
+        autoComplete="off"
+        placeholder="sk-ant-…"
+        value={key}
+        onChange={(e) => {
+          setKey(e.target.value)
+          setApiKey(e.target.value)
+          onChange?.(!!e.target.value.trim())
+        }}
+      />
+    </label>
   )
 }
 

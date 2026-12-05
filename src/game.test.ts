@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { apply, initialState, remaining, viewFor, other, type State, type Action, type Team } from './game'
+import { apply, botToMove, initialState, remaining, viewFor, other, type State, type Action, type Team } from './game'
 
 function setup(): State {
   let s = initialState()
@@ -81,5 +81,27 @@ describe('game', () => {
     expect(s.phase).toBe('over')
     expect(s.winner).toBe(t)
     expect(viewFor(s, 'a2').key.every((k) => k !== null)).toBe(true)
+  })
+
+  it('AI players: host adds them, and an AI scout defers to human scouts', () => {
+    let s = initialState()
+    s.players = [{ id: 'h', name: 'h', team: null, role: 'scout', connected: true, host: true }]
+    for (const team of ['A', 'B'] as Team[]) {
+      s = ok(apply(s, 'h', { type: 'addBot', team, role: 'guide' }))
+      s = ok(apply(s, 'h', { type: 'addBot', team, role: 'scout' }))
+    }
+    expect(apply(s, 'h', { type: 'addBot', team: 'A', role: 'guide' })).toBe('guide-taken')
+    expect(apply(s, s.players[1].id, { type: 'addBot', team: 'A', role: 'scout' })).toBe('host-only')
+    expect(ok(apply(s, 'h', { type: 'removeBot', seat: 0 })).players.length).toBe(5) // seat 0 is human
+    expect(ok(apply(s, 'h', { type: 'removeBot', seat: 4 })).players.length).toBe(4)
+    s = ok(apply(s, 'h', { type: 'start' }))
+    const g = botToMove(s)!
+    expect(g.role).toBe('guide')
+    expect(g.team).toBe(s.turn)
+    s = ok(apply(s, g.id, { type: 'clue', word: 'zzz', count: 1 }))
+    expect(botToMove(s)!.role).toBe('scout')
+    // a human scout on the same guild takes over the picking
+    s = { ...s, players: s.players.map((p) => (p.id === 'h' ? { ...p, team: s.turn } : p)) }
+    expect(botToMove(s)).toBeNull()
   })
 })

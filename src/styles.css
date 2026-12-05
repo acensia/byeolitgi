@@ -135,3 +135,8 @@ label.row { flex-direction: row; align-items: center; justify-content: space-bet
   .teams { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) { .card { transition: none; } }
+
+.hint.small { font-size: 0.78rem; text-align: left; }
+button.x { padding: 0 6px; font-size: 1rem; line-height: 1.4; }
+.team .row { margin: 2px 0; }
+.notice label { margin: 8px 0; color: inherit; }

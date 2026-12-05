@@ -15,6 +15,8 @@ export interface Player {
   role: Role
   connected: boolean
   host: boolean
+  /** An AI player, driven by the host's browser. */
+  bot?: boolean
 }
 
 export interface LogEntry {
@@ -51,8 +53,11 @@ export type Action =
   | { type: 'guess'; index: number }
   | { type: 'pass' }
   | { type: 'lobby' }
+  | { type: 'addBot'; team: Team; role: Role }
+  | { type: 'removeBot'; seat: number } // seat = index into players
 
 export const SIZE = 25
+export const BOT_NAMES = ['AI 견우', 'AI 직녀', 'AI 샛별', 'AI 미리내', 'AI 은하', 'AI 북극성']
 export const other = (t: Team): Team => (t === 'A' ? 'B' : 'A')
 
 export function initialState(): State {
@@ -147,6 +152,19 @@ export function apply(s: State, pid: string, a: Action, rnd: () => number = Math
     case 'lobby':
       if (!me.host) return 'host-only'
       return { ...initialState(), lang: s.lang, players: s.players }
+    case 'addBot': {
+      if (!me.host) return 'host-only'
+      if (s.phase !== 'lobby') return 'not-lobby'
+      if (a.role === 'guide' && s.players.some((p) => p.team === a.team && p.role === 'guide')) return 'guide-taken'
+      if (s.players.filter((p) => p.bot).length >= BOT_NAMES.length) return 'too-many-bots'
+      const name = BOT_NAMES.find((n) => !s.players.some((p) => p.name === n))!
+      const id = 'bot-' + Math.floor(rnd() * 1e12).toString(36)
+      return { ...s, players: [...s.players, { id, name, team: a.team, role: a.role, connected: true, host: false, bot: true }] }
+    }
+    case 'removeBot':
+      if (!me.host) return 'host-only'
+      if (s.phase !== 'lobby') return 'not-lobby'
+      return { ...s, players: s.players.filter((p, i) => !(p.bot && i === a.seat)) }
     case 'clue': {
       if (s.phase !== 'clue' || me.team !== s.turn || me.role !== 'guide') return 'not-your-turn'
       const word = a.word.trim()
@@ -189,6 +207,18 @@ export function apply(s: State, pid: string, a: Action, rnd: () => number = Math
       return endTurn({ ...s, log: [...s.log, { team: s.turn, type: 'pass', name: me.name }] })
     }
   }
+}
+
+/**
+ * Which AI player has to move now, if any. An AI scout only picks when its guild has no
+ * human scout; otherwise it leaves the choice to the humans.
+ */
+export function botToMove(s: State): Player | null {
+  if (s.phase !== 'clue' && s.phase !== 'guess') return null
+  const team = s.players.filter((p) => p.team === s.turn)
+  if (s.phase === 'clue') return team.find((p) => p.role === 'guide' && p.bot) ?? null
+  const scouts = team.filter((p) => p.role === 'scout')
+  return scouts.some((p) => !p.bot) ? null : (scouts[0] ?? null)
 }
 
 /** What a given player is allowed to see. Only guides (and everyone after the game) see the full key. */

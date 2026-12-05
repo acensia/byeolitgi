@@ -1,7 +1,7 @@
 // Serverless multiplayer: the room creator's browser is the authority ("host").
 // Other players connect to it peer-to-peer (WebRTC via PeerJS) and only receive masked views.
 import Peer, { type DataConnection } from 'peerjs'
-import { apply, initialState, viewFor, type Action, type State } from './game'
+import { apply, botToMove, initialState, viewFor, type Action, type State } from './game'
 
 const PREFIX = 'byeolitgi-v1-'
 const hostKey = (code: string) => `byeolitgi-host-${code}`
@@ -12,10 +12,14 @@ export interface Callbacks {
   onState: (view: State, me: string) => void
   onStatus: (s: Status) => void
   onError: (code: string) => void
+  /** Host only: an AI player is stuck (bad key, network…) or, with null, running again. */
+  onAi?: (problem: string | null) => void
 }
 export interface Room {
   send: (a: Action) => void
   close: () => void
+  /** Host only: try the pending AI move again, e.g. after the API key was fixed. */
+  retryAi?: () => void
 }
 
 type Msg =
@@ -60,7 +64,7 @@ export function hostRoom(code: string, name: string, cb: Callbacks): Room {
     /* start fresh */
   }
   // After a host refresh everyone has to reconnect.
-  state.players = state.players.filter((p) => p.id !== pid).map((p) => ({ ...p, connected: false }))
+  state.players = state.players.filter((p) => p.id !== pid).map((p) => ({ ...p, connected: !!p.bot }))
   state.players.unshift({ id: pid, name, team: null, role: 'scout', connected: true, host: true, ...prevSeat() })
   function prevSeat() {
     try {
@@ -81,6 +85,44 @@ export function hostRoom(code: string, name: string, cb: Callbacks): Room {
     for (const [id, c] of conns) if (c.open) c.send({ t: 'state', ...publicView(s, id) } satisfies Msg)
     const mine = publicView(s, pid)
     cb.onState(mine.view, mine.me)
+    if (s.phase === 'lobby' && aiStuck) {
+      aiStuck = false
+      cb.onAi?.(null)
+    }
+    void driveBots()
+  }
+
+  // --- AI players: one move at a time, decided from the same masked view a human would get ---
+  let aiBusy = false
+  let aiStuck = false
+  const stamp = (s: State) => `${s.phase}|${s.turn}|${s.log.length}`
+  const driveBots = async () => {
+    if (aiBusy || aiStuck || closed) return
+    const bot = botToMove(state)
+    if (!bot) return
+    aiBusy = true
+    const at = stamp(state)
+    try {
+      const snapshot = state
+      // Loaded on demand: the Anthropic SDK is large and only hosts with AI players need it.
+      const { decide } = await import('./ai')
+      const action = await decide(viewFor(snapshot, bot.id), bot, (a) => {
+        const r = apply(snapshot, bot.id, a)
+        return typeof r === 'string' ? r : null
+      })
+      await new Promise((r) => setTimeout(r, 900)) // a beat so people can follow the AI's moves
+      aiBusy = false
+      if (closed || stamp(state) !== at) return void driveBots()
+      const r = apply(state, bot.id, action)
+      if (typeof r === 'string') throw new Error(r)
+      cb.onAi?.(null)
+      commit(r)
+    } catch (e) {
+      aiBusy = false
+      if (closed || stamp(state) !== at) return void driveBots()
+      aiStuck = true
+      cb.onAi?.((e as { code?: string }).code?.startsWith('ai-') ? (e as { code: string }).code : 'ai-error')
+    }
   }
   const act = (from: string, a: Action, fail: (code: string) => void) => {
     const r = apply(state, from, a)
@@ -144,6 +186,11 @@ export function hostRoom(code: string, name: string, cb: Callbacks): Room {
 
   return {
     send: (a) => act(pid, a, cb.onError),
+    retryAi: () => {
+      aiStuck = false
+      cb.onAi?.(null)
+      void driveBots()
+    },
     close: () => {
       closed = true
       peer.destroy()
