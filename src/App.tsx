@@ -5,7 +5,8 @@ import { STR, type UiLang } from './i18n'
 import { getApiKey, setApiKey } from './apikey'
 
 type T = (typeof STR)['ko']
-const readCode = () => location.hash.replace(/^#/, '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4)
+const wantsWatch = () => /watch$/i.test(location.hash)
+const readCode = () => location.hash.replace(/^#/, '').replace(/-?watch$/i, '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4)
 
 export default function App() {
   const [ui, setUi] = useState<UiLang>(() => (localStorage.getItem('byeolitgi-ui') as UiLang) || 'ko')
@@ -34,7 +35,7 @@ export default function App() {
     localStorage.setItem('byeolitgi-name', name.trim())
     if (asHost) claimHost(c)
     sessionStorage.setItem('byeolitgi-room', c)
-    history.replaceState(null, '', '#' + c)
+    history.replaceState(null, '', '#' + c + (wantsWatch() ? '-watch' : ''))
     setCode(c)
     setEntered(true)
   }
@@ -129,6 +130,7 @@ function RoomView({ code, name, t, onLeave }: { code: string; name: string; t: T
   const [copied, setCopied] = useState(false)
   const [aiProblem, setAiProblem] = useState<string | null>(null)
   const room = useRef<Room | null>(null)
+  const autoWatch = useRef(wantsWatch())
 
   useEffect(() => {
     let errTimer: ReturnType<typeof setTimeout>
@@ -154,11 +156,19 @@ function RoomView({ code, name, t, onLeave }: { code: string; name: string; t: T
   }, [code, name])
 
   const send = (a: Action) => room.current?.send(a)
-  const copy = async () => {
-    await navigator.clipboard?.writeText(location.href)
+  const copy = async (watch: boolean) => {
+    await navigator.clipboard?.writeText(location.href.replace(/#.*/, '') + '#' + code + (watch ? '-watch' : ''))
     setCopied(true)
     setTimeout(() => setCopied(false), 1500)
   }
+  // Arriving through a spectator link: start watching as soon as we are in the room.
+  const self = state?.players.find((p) => p.id === me)
+  useEffect(() => {
+    if (autoWatch.current && self) {
+      autoWatch.current = false
+      if (!self.team && !self.spectator) room.current?.send({ type: 'watch' })
+    }
+  }, [self])
 
   return (
     <main>
@@ -166,8 +176,11 @@ function RoomView({ code, name, t, onLeave }: { code: string; name: string; t: T
         <span>
           {t.room} <b className="roomcode">{code}</b>
         </span>
-        <button className="ghost" onClick={copy}>
+        <button className="ghost" onClick={() => copy(false)}>
           {copied ? t.copied : t.copyLink}
+        </button>
+        <button className="ghost" onClick={() => copy(true)}>
+          {t.copyWatch}
         </button>
         <button className="ghost" onClick={onLeave}>
           {t.leave}
@@ -203,7 +216,8 @@ const teamName = (t: T, team: Team) => (team === 'A' ? t.teamA : t.teamB)
 function Lobby({ s, me, t, send }: ViewProps) {
   const self = s.players.find((p) => p.id === me)
   const blocker = startBlocker(s)
-  const idle = s.players.filter((p) => !p.team)
+  const idle = s.players.filter((p) => !p.team && !p.spectator)
+  const watchers = s.players.filter((p) => !p.team && p.spectator)
   const hasBot = s.players.some((p) => p.bot)
   const [hasKey, setHasKey] = useState(() => !!getApiKey())
   const host = !!self?.host
@@ -254,6 +268,14 @@ function Lobby({ s, me, t, send }: ViewProps) {
           {t.spectators}: {idle.map((p) => <Person key={p.id} p={p} me={me} t={t} />)}
         </div>
       )}
+      <div className="idle">
+        {t.watching}: {watchers.map((p) => <Person key={p.id} p={p} me={me} t={t} />)}
+        {self && !(self.spectator && !self.team) && (
+          <button className="ghost" title={t.watchNote} onClick={() => send({ type: 'watch' })}>
+            {t.watch}
+          </button>
+        )}
+      </div>
       <div className="panel">
         {self?.host ? (
           <>
@@ -420,13 +442,22 @@ function Game({ s, me, t, send }: ViewProps) {
           <button onClick={() => send({ type: 'pass' })}>{t.pass}</button>
         </div>
       )}
-      {!over && self && !self.team && (
+      {s.players.some((p) => p.spectator && !p.team) && (
+        <div className="idle">
+          {t.watching}:{' '}
+          {s.players.filter((p) => p.spectator && !p.team).map((p) => <Person key={p.id} p={p} me={me} t={t} />)}
+        </div>
+      )}
+      {!over && self && !self.team && !self.spectator && (
         <div className="row">
           {(['A', 'B'] as Team[]).map((team) => (
             <button key={team} onClick={() => send({ type: 'seat', team, role: 'scout' })}>
               {teamName(t, team)} · {t.joinLate}
             </button>
           ))}
+          <button title={t.watchNote} onClick={() => send({ type: 'watch' })}>
+            {t.watch}
+          </button>
         </div>
       )}
       {self?.host && (
@@ -459,7 +490,7 @@ function Game({ s, me, t, send }: ViewProps) {
       {s.log.length > 0 && (
         <section className="log">
           <h3>{t.log}</h3>
-          {!over && s.players.some((p) => p.bot && p.role === 'guide') && <p className="hint small">{t.aiGuideHidden}</p>}
+          {!over && !self?.spectator && s.players.some((p) => p.bot && p.role === 'guide') && <p className="hint small">{t.aiGuideHidden}</p>}
           <ul>
             {s.log
               .slice()

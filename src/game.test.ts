@@ -106,6 +106,14 @@ describe('game', () => {
     expect(viewFor({ ...noted, phase: 'over' }, 'h').log[0].ai?.reason).toBe('secret')
     const picked: State = { ...noted, log: [...noted.log, { team: s.turn, type: 'guess', name: 'b', word: 'w', kind: 'N', ai: { reason: 'open' } }] }
     expect(viewFor(picked, 'h').log[1].ai?.reason).toBe('open')
+    // a spectator sees the key and the guide's note live, and cannot sit down mid-game
+    const w = ok(apply(noted, 'h', { type: 'watch' }))
+    expect(viewFor(w, 'h').key.every((k) => k !== null)).toBe(true)
+    expect(viewFor(w, 'h').log[0].ai?.reason).toBe('secret')
+    expect(apply(w, 'h', { type: 'seat', team: 'A', role: 'scout' })).toBe('not-lobby')
+    expect(apply(setup(), 'a2', { type: 'start' })).toBe('host-only')
+    const running = ok(apply(setup(), 'h', { type: 'start' }))
+    expect(apply(running, 'a2', { type: 'watch' })).toBe('not-lobby') // seated players may not switch
     // a human scout on the same guild takes over the picking
     s = { ...s, players: s.players.map((p) => (p.id === 'h' ? { ...p, team: s.turn } : p)) }
     expect(botToMove(s)).toBeNull()

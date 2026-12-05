@@ -17,6 +17,8 @@ export interface Player {
   host: boolean
   /** An AI player, driven by the host's browser. */
   bot?: boolean
+  /** Watching only: sees the whole key and the AI players' reasoning, and can never take a seat mid-game. */
+  spectator?: boolean
 }
 
 export interface LogEntry {
@@ -57,6 +59,7 @@ export interface State {
 
 export type Action =
   | { type: 'seat'; team: Team; role: Role }
+  | { type: 'watch' }
   | { type: 'lang'; lang: Lang }
   | { type: 'start' }
   | { type: 'clue'; word: string; count: number }
@@ -145,10 +148,16 @@ export function apply(s: State, pid: string, a: Action, rnd: () => number = Math
   switch (a.type) {
     case 'seat': {
       // Late arrivals may still join a running game, but only as scouts.
-      if (s.phase !== 'lobby' && (me.team !== null || a.role !== 'scout')) return 'not-lobby'
+      // Spectators have seen the key, so they cannot sit down until the next lobby.
+      if (s.phase !== 'lobby' && (me.team !== null || a.role !== 'scout' || me.spectator)) return 'not-lobby'
       if (a.role === 'guide' && s.players.some((p) => p.id !== pid && p.team === a.team && p.role === 'guide'))
         return 'guide-taken'
-      return { ...s, players: s.players.map((p) => (p.id === pid ? { ...p, team: a.team, role: a.role } : p)) }
+      return { ...s, players: s.players.map((p) => (p.id === pid ? { ...p, team: a.team, role: a.role, spectator: false } : p)) }
+    }
+    case 'watch': {
+      // Mid-game only someone without a seat may start watching; a seated player would see the key.
+      if (s.phase !== 'lobby' && me.team !== null) return 'not-lobby'
+      return { ...s, players: s.players.map((p) => (p.id === pid ? { ...p, team: null, role: 'scout', spectator: true } : p)) }
     }
     case 'lang':
       if (!me.host) return 'host-only'
@@ -231,12 +240,13 @@ export function botToMove(s: State): Player | null {
   return scouts.some((p) => !p.bot) ? null : (scouts[0] ?? null)
 }
 
-/** What a given player is allowed to see. Only guides (and everyone after the game) see the full key. */
+/** What a given player is allowed to see. Only guides and spectators (and everyone after the game) see the full key. */
 export function viewFor(s: State, pid: string): State {
   const me = s.players.find((p) => p.id === pid)
-  const full = s.phase === 'over' || (me?.role === 'guide' && me.team !== null)
+  const watching = !!me?.spectator && me.team === null
+  const full = s.phase === 'over' || watching || (me?.role === 'guide' && me.team !== null)
   const v: State = { ...s, left: { A: remaining(s, 'A'), B: remaining(s, 'B') } }
-  // A guide's reasoning names its targets and the cards to avoid, so nobody sees it mid-game.
-  if (s.phase !== 'over') v.log = s.log.map((l) => (l.type === 'clue' && l.ai ? { ...l, ai: undefined } : l))
+  // A guide's reasoning names its targets and the cards to avoid, so no player sees it mid-game.
+  if (s.phase !== 'over' && !watching) v.log = s.log.map((l) => (l.type === 'clue' && l.ai ? { ...l, ai: undefined } : l))
   return full ? v : { ...v, key: s.key.map((k, i) => (s.revealed[i] ? k : null)) }
 }
